@@ -17,7 +17,7 @@ const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {};
 const S = {
   rules: { ...DEFAULT_RULES, ...saved.rules },
   learn: saved.learn ?? 'dica',
-  hud: !!saved.hud, quiz: !!saved.quiz, sound: !!saved.sound, dev: saved.dev ?? true, ch: null,
+  hud: !!saved.hud, quiz: !!saved.quiz, sound: saved.sound ?? true, dev: saved.dev ?? true, ch: null,
   bet: saved.bet ?? 25,
   stats: saved.stats ?? freshStats(),
   view: 'bet', auto: false, paused: false, fin: null, fb: null, why: false,
@@ -49,17 +49,66 @@ const chipEl = (v, cls = '') => { const c = el('div', 'chip ' + cls, cls.include
 let runId = 0, skipWait = null;
 const wait = ms => new Promise(r => { const t = setTimeout(r, REDUCED ? Math.min(ms, 250) : ms); skipWait = () => { clearTimeout(t); r(); }; });
 
-// ---------- som ----------
-let audio;
-function beep(freq) {
-  if (!S.sound || !window.AudioContext) return;
-  audio ||= new AudioContext();
-  const tone = audio.createOscillator(), gain = audio.createGain(), now = audio.currentTime;
-  tone.frequency.value = freq;
-  gain.gain.setValueAtTime(0.035, now);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
-  tone.connect(gain).connect(audio.destination);
-  tone.start(now); tone.stop(now + 0.14);
+// ---------- som (sintetizado no app, sem arquivos: funciona offline) ----------
+let ac, noiseBuf;
+function audio() {
+  if (!S.sound || !window.AudioContext) return null;
+  ac ||= new AudioContext();
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+// iOS: 'playback' toca mesmo com a chave no silencioso (e pode pausar música de outro app); 'ambient' respeita a chave
+function setSession() { if (navigator.audioSession) navigator.audioSession.type = S.sound ? 'playback' : 'ambient'; }
+// o iPhone só libera áudio depois de um toque do usuário
+addEventListener('pointerdown', () => { setSession(); audio(); }, { passive: true });
+
+function noise(a) {
+  if (!noiseBuf) {
+    noiseBuf = a.createBuffer(1, a.sampleRate * 0.5, a.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const n = a.createBufferSource(); n.buffer = noiseBuf; return n;
+}
+function env(a, node, t, peak, attack, decay) {
+  const g = a.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+  node.connect(g).connect(a.destination);
+}
+function swish(a, t, dur = 0.12, from = 900, to = 3200, vol = 0.25) {
+  const n = noise(a), f = a.createBiquadFilter();
+  f.type = 'bandpass'; f.Q.value = 1.2;
+  f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + dur);
+  n.connect(f); env(a, f, t, vol, 0.01, dur); n.start(t); n.stop(t + dur + 0.05);
+}
+function click(a, t, freq = 2600, vol = 0.2) {
+  const n = noise(a), f = a.createBiquadFilter();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 8;
+  n.connect(f); env(a, f, t, vol, 0.002, 0.05); n.start(t); n.stop(t + 0.08);
+}
+function tone(a, t, freq, dur, vol = 0.1, type = 'sine') {
+  const o = a.createOscillator();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  env(a, o, t, vol, 0.008, dur); o.start(t); o.stop(t + dur + 0.05);
+}
+const SFX = {
+  deal: (a, t) => swish(a, t),
+  flip: (a, t) => { swish(a, t, 0.07, 2000, 5000, 0.18); click(a, t + 0.08, 1800, 0.12); },
+  chip: (a, t) => { click(a, t, 3200, 0.22); click(a, t + 0.045, 2600, 0.15); },
+  tick: (a, t) => click(a, t, 2200, 0.08),
+  stand: (a, t) => tone(a, t, 180, 0.09, 0.12, 'triangle'),
+  win: (a, t) => [523.25, 659.25, 783.99].forEach((f, i) => tone(a, t + i * 0.09, f, 0.35, 0.08)),
+  bj: (a, t) => [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(a, t + i * 0.08, f, 0.45, 0.08, 'triangle')),
+  lose: (a, t) => { tone(a, t, 330, 0.25, 0.08, 'triangle'); tone(a, t + 0.14, 247, 0.35, 0.08, 'triangle'); },
+  push: (a, t) => tone(a, t, 440, 0.2, 0.06),
+  ok: (a, t) => { tone(a, t, 880, 0.15, 0.07); tone(a, t + 0.07, 1320, 0.2, 0.05); },
+  bad: (a, t) => tone(a, t, 196, 0.25, 0.08, 'triangle'),
+};
+function sfx(name, delay = 0) {
+  const a = audio();
+  if (a) SFX[name](a, a.currentTime + 0.01 + (REDUCED ? 0 : delay) / 1000);
 }
 
 // ---------- cartas ----------
@@ -288,7 +337,7 @@ function buildPicker() {
     const b = e.target.closest('.chip');
     if (!b || b.disabled) return;
     if (+b.dataset.v !== S.bet) {
-      S.bet = +b.dataset.v; save(); markPicker();
+      S.bet = +b.dataset.v; save(); markPicker(); sfx('tick');
       b.parentElement.scrollIntoView({ inline: 'center', block: 'nearest', behavior: REDUCED ? 'auto' : 'smooth' });
     } else if (e.detail === 0) startAuto(); // teclado: Enter/Espaço distribui
     else { tip.classList.add('nudge'); setTimeout(() => tip.classList.remove('nudge'), 700); }
@@ -333,7 +382,7 @@ function deal() {
   S.fb = null; S.why = false;
   game.deal(S.bet);
   S.view = 'table';
-  beep(520);
+  sfx('chip'); [0, 130, 260, 390].forEach(d => sfx('deal', d + 60));
   save();
   render();
   if (game.phase === 'done') finish();
@@ -345,7 +394,9 @@ function play(a) {
   S.fb = S.learn !== 'off' && !v.ok ? v : null;
   S.why = false;
   game.act(a);
-  beep(a === 'S' ? 392 : 520);
+  if (a === 'S') sfx('stand');
+  else if (a === 'R') sfx('tick');
+  else { if (a === 'D') sfx('chip'); sfx('deal', a === 'D' ? 80 : 0); if (a === 'P') { sfx('chip'); sfx('deal', 160); } }
   save();
   render();
   if (game.phase === 'done') finish();
@@ -360,11 +411,11 @@ async function finish() {
   render();
   await wait(650);
   if (id !== runId) return;
-  S.fin.flipped = true; beep(330); render();
+  S.fin.flipped = true; sfx('flip'); render();
   while (S.fin.shown < game.dealer.length) {
     await wait(520);
     if (id !== runId) return;
-    S.fin.shown++; beep(440); render();
+    S.fin.shown++; sfx('deal'); render();
   }
   await wait(380);
   if (id !== runId) return;
@@ -373,7 +424,8 @@ async function finish() {
   S.winSum = net > 0 ? S.winSum + net : net < 0 ? 0 : S.winSum;
   S.fin.result = true;
   render();
-  if (net > 0) { burst(); beep(660); }
+  const bj = game.hands.length === 1 && ['blackjack', 'charlie'].includes(game.results[0].out);
+  if (net > 0) { burst(); sfx(bj ? 'bj' : 'win'); } else sfx(net < 0 ? 'lose' : 'push');
   if (S.quiz && Math.random() < 0.3) {
     await wait(500);
     $('quizForm').reset(); $('quizDlg').showModal();
@@ -522,7 +574,7 @@ function answerDrill(a) {
   d.answer = judge(d.cards, d.up.r, a, best, { comp: FULL() });
   S.streakDrill = d.answer.ok ? S.streakDrill + 1 : 0;
   S.fb = d.answer.ok ? null : d.answer;
-  beep(d.answer.ok ? 660 : 220);
+  sfx(d.answer.ok ? 'ok' : 'bad');
   render();
   if (d.answer.ok) { const n = d.n; setTimeout(() => { if (S.view === 'drill' && S.drill.n === n) { nextDrill(); render(); } }, 650); }
 }
@@ -695,6 +747,7 @@ form.onchange = e => {
   }
   if (form.learn.value !== 'dica') S.lastLearn = form.learn.value;
   S.learn = form.learn.value; S.quiz = form.quiz.checked; S.sound = form.sound.checked; S.dev = form.dev.checked;
+  setSession();
   save(); render();
 };
 $('resetBank').onclick = () => { game.bank = 1000; S.fb = null; save(); render(); };
@@ -714,10 +767,12 @@ $('quizForm').onsubmit = () => {
 const openSheet = (id, fill) => { $('menuDlg').close(); fill?.(); $(id).showModal(); };
 $('menuBtn').onclick = () => {
   $('mHud').setAttribute('aria-pressed', String(S.hud));
+  $('mSound').setAttribute('aria-pressed', String(S.sound));
   $('mDrillLbl').textContent = S.view === 'drill' ? 'Voltar pra mesa' : 'Drill de decisões';
   $('mChLbl').textContent = S.ch ? 'Encerrar desafio' : 'Desafio do sapato';
   $('menuDlg').showModal();
 };
+$('mSound').onclick = () => { S.sound = !S.sound; $('mSound').setAttribute('aria-pressed', String(S.sound)); setSession(); save(); sfx('tick'); };
 $('mHud').onclick = () => { S.hud = !S.hud; $('mHud').setAttribute('aria-pressed', String(S.hud)); save(); render(); };
 $('mTable').onclick = () => openSheet('tableDlg', () => { const ctx = context(); if (ctx) tab = cellOf(ctx.cards, ctx.up).cat; renderStrategy(); });
 $('mStats').onclick = () => openSheet('statsDlg', renderStats);
