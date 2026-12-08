@@ -819,6 +819,7 @@ $('mDrill').onclick = () => {
   seen.round = -1;
   render();
 };
+$('tableBtn').onclick = () => { const ctx = context(); if (ctx) tab = cellOf(ctx.cards, ctx.up).cat; renderStrategy(); $('tableDlg').showModal(); };
 $('streakBtn').onclick = () => { renderStats(); $('statsDlg').showModal(); };
 // pausa = para a distribuição automática no fim da mão atual
 $('pauseBtn').onclick = () => {
