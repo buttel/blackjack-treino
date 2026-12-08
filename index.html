@@ -481,6 +481,13 @@ h3{font-size:11px;letter-spacing:.18em;font-weight:500;color:var(--mute)}
 </form></dialog>
 
 <script type="module" src="app.js"></script>
-<script>if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');</script>
+<script>
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  // versão nova publicada: recarrega uma vez sozinho (só se já havia uma versão antiga controlando a página)
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) location.reload(); });
+  navigator.serviceWorker.register('sw.js');
+}
+</script>
 </body>
 </html>
