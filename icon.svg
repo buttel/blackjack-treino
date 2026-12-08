@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0c0d0f"/>
+  <g transform="rotate(-10 256 256)"><rect x="112" y="110" width="196" height="276" rx="20" fill="#1d2025" stroke="#FF8000" stroke-opacity=".6" stroke-width="6"/></g>
+  <g transform="rotate(7 256 256)">
+    <rect x="198" y="122" width="196" height="276" rx="20" fill="#f4f1ea"/>
+    <text x="222" y="188" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="62" font-weight="800" fill="#16181c">A</text>
+    <text x="350" y="370" font-family="Helvetica, Arial, sans-serif" font-size="96" text-anchor="middle" fill="#FF8000">♠</text>
+  </g>
+</svg>
